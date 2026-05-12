@@ -429,6 +429,7 @@
             <div class="progress-bar-fill" id="progressFill"></div>
           </div>
           <p class="progress-label"><span id="progressLabel">0 / 4 tasks done</span></p>
+          <p class="progress-label" style="margin-top:6px;"><span id="slotsRemaining" style="color:var(--cyan);"></span></p>
         </div>
       </div>
 
@@ -468,35 +469,35 @@
     const TASKS = [
       {
         type: 'follow',
-        label: 'Follow on X',
-        sub: '@YourProjectHandle',
-        url: 'https://twitter.com/intent/follow?screen_name=YourProjectHandle',
+        label: 'Follow @IamitMdt',
+        sub: '@IamitMdt on X',
+        url: 'https://x.com/IamitMdt',
+        icon: '↻',
+        btn: 'FOLLOW'
+      },
+      {
+        type: 'follow',
+        label: 'Follow @Mr_Anchovy_',
+        sub: '@Mr_Anchovy_ on X',
+        url: 'https://x.com/Mr_Anchovy_?s=20',
         icon: '↻',
         btn: 'FOLLOW'
       },
       {
         type: 'like',
-        label: 'Like the pinned post',
+        label: 'Like the post',
         sub: 'Show some love',
-        url: 'https://twitter.com/',
+        url: 'https://x.com/Mr_Anchovy_/status/2053817787588727110?s=20',
         icon: '♥',
         btn: 'LIKE'
       },
       {
         type: 'retweet',
-        label: 'Retweet the announcement',
+        label: 'Retweet the post',
         sub: 'Spread the word',
-        url: 'https://twitter.com/',
+        url: 'https://x.com/Mr_Anchovy_/status/2053817787588727110?s=20',
         icon: '⇅',
         btn: 'RT'
-      },
-      {
-        type: 'comment',
-        label: 'Comment on the post',
-        sub: 'Drop your wallet in the comments',
-        url: 'https://twitter.com/',
-        icon: '✉',
-        btn: 'COMMENT'
       }
     ];
     // ─────────────────────────────────────────────────────────────────────
@@ -510,6 +511,24 @@
     artImg.style.objectFit = 'contain';
     artImg.style.imageRendering = 'pixelated';
     document.getElementById('artFrame').appendChild(artImg);
+
+    // ── GIVEAWAY CAP ──
+    const GIVEAWAY_CAP = 50; // ✏️ Change this number to set the max entries
+    const STORAGE_KEY_COUNT   = 'rck_entry_count';
+    const STORAGE_KEY_WALLET  = 'rck_registered_wallet';
+
+    function getEntryCount() {
+      return parseInt(localStorage.getItem(STORAGE_KEY_COUNT) || '0', 10);
+    }
+    function incrementEntryCount() {
+      localStorage.setItem(STORAGE_KEY_COUNT, getEntryCount() + 1);
+    }
+    function isGiveawayFull() {
+      return getEntryCount() >= GIVEAWAY_CAP;
+    }
+    function alreadyRegistered() {
+      return !!localStorage.getItem(STORAGE_KEY_WALLET);
+    }
 
     // ── STATE ──
     let walletValid = false;
@@ -609,16 +628,66 @@
       }
     });
 
-    submitWallet.addEventListener('click', function () {
+    // ── SUPABASE CONFIG ──
+    const SUPABASE_URL = 'https://lvgxfkluqwqtssrskbei.supabase.co';
+    const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx2Z3hma2x1cXdxdHNzcnNrYmVpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2MTI1MjQsImV4cCI6MjA5NDE4ODUyNH0.MZgqevCO03qAHW05siXFm15UAPDZ4qRuF4ZPbEKVvdo';
+
+    async function saveWalletToSupabase(wallet) {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/entries`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'apikey': SUPABASE_KEY,
+          'Authorization': `Bearer ${SUPABASE_KEY}`,
+          'Prefer': 'return=minimal'
+        },
+        body: JSON.stringify({ wallet })
+      });
+      if (!res.ok) throw new Error('Supabase error: ' + res.status);
+    }
+
+    async function getSupabaseCount() {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/entries?select=wallet`, {
+        headers: {
+          'apikey': SUPABASE_KEY,
+          'Authorization': `Bearer ${SUPABASE_KEY}`,
+          'Prefer': 'count=exact'
+        }
+      });
+      const count = res.headers.get('content-range');
+      if (count) return parseInt(count.split('/')[1]) || 0;
+      const data = await res.json();
+      return Array.isArray(data) ? data.length : 0;
+    }
+
+    submitWallet.addEventListener('click', async function () {
       if (!walletValid) return;
-      walletRegistered = true;
-      this.textContent = '[ WALLET REGISTERED ✓ ]';
+      if (isGiveawayFull()) { showCapReached(); return; }
+
+      const addr = walletInput.value.trim();
+      this.textContent = '[ SUBMITTING... ]';
       this.disabled = true;
-      this.style.borderColor = 'var(--mint)';
-      this.style.color = 'var(--mint)';
-      this.style.background = 'rgba(0,255,148,0.08)';
       walletInput.disabled = true;
-      unlockTasks();
+
+      try {
+        await saveWalletToSupabase(addr);
+        walletRegistered = true;
+        incrementEntryCount();
+        localStorage.setItem(STORAGE_KEY_WALLET, addr);
+        this.textContent = '[ WALLET REGISTERED ✓ ]';
+        this.style.borderColor = 'var(--mint)';
+        this.style.color = 'var(--mint)';
+        this.style.background = 'rgba(0,255,148,0.08)';
+        updateSlotsDisplay();
+        unlockTasks();
+      } catch (err) {
+        // Supabase failed — re-enable so user can try again
+        this.textContent = '[ SUBMIT WALLET ]';
+        this.disabled = false;
+        walletInput.disabled = false;
+        const statusText = document.getElementById('statusText');
+        if (statusText) { statusText.textContent = 'Submission failed — please try again'; statusText.style.color = '#ff4444'; }
+      }
     });
 
     // ── CONFETTI ──
@@ -639,8 +708,49 @@
       }
     }
 
+    // ── SLOTS DISPLAY ──
+    function updateSlotsDisplay() {
+      const remaining = Math.max(0, GIVEAWAY_CAP - getEntryCount());
+      const el = document.getElementById('slotsRemaining');
+      if (el) el.textContent = `${remaining} / ${GIVEAWAY_CAP} slots remaining`;
+    }
+
+    function showCapReached() {
+      walletInput.disabled = true;
+      submitWallet.disabled = true;
+      submitWallet.textContent = '[ GIVEAWAY FULL ]';
+      submitWallet.style.borderColor = '#ff4444';
+      submitWallet.style.color = '#ff4444';
+      submitWallet.style.background = 'rgba(255,68,68,0.08)';
+      const el = document.getElementById('slotsRemaining');
+      if (el) { el.textContent = 'Giveaway is full — no slots remaining'; el.style.color = '#ff4444'; }
+    }
+
     // ── INIT ──
     lockTasks();
+    updateSlotsDisplay();
+
+    // Sync real count from Supabase on load
+    getSupabaseCount().then(count => {
+      localStorage.setItem(STORAGE_KEY_COUNT, count);
+      updateSlotsDisplay();
+      if (count >= GIVEAWAY_CAP && !alreadyRegistered()) showCapReached();
+    }).catch(() => {});
+
+    // Check if already registered on this device
+    if (alreadyRegistered()) {
+      walletInput.value = localStorage.getItem(STORAGE_KEY_WALLET);
+      walletInput.disabled = true;
+      submitWallet.textContent = '[ WALLET REGISTERED ✓ ]';
+      submitWallet.disabled = true;
+      submitWallet.style.borderColor = 'var(--mint)';
+      submitWallet.style.color = 'var(--mint)';
+      submitWallet.style.background = 'rgba(0,255,148,0.08)';
+      walletRegistered = true;
+      unlockTasks();
+    } else if (isGiveawayFull()) {
+      showCapReached();
+    }
   </script>
 </body>
 </html>
